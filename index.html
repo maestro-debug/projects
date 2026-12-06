@@ -87,7 +87,11 @@
     border:2px solid rgba(255,255,255,.2);opacity:0;pointer-events:none;transition:opacity .2s}
   #preview.visible{opacity:1}
   #preview.mirror{transform:scaleX(-1)}
-  .ctrls{display:flex;gap:22px;align-items:center}
+  .ctrls{display:flex;gap:22px;align-items:center;transition:opacity .3s}
+  .status{transition:padding .3s}
+  #recScreen.idle .ctrls{opacity:0;pointer-events:none}
+  #recScreen.idle #elapsed,#recScreen.idle #partTag,#recScreen.idle #camTag{display:none}
+  #recScreen.idle .status{padding:8px 10px;gap:0}
   .cbtn{width:62px;height:62px;border-radius:50%;background:rgba(255,255,255,.1);display:grid;place-items:center;font-size:12px;font-weight:600;text-align:center;line-height:1.1}
   .cbtn.hidden{visibility:hidden}
   #stopBtn{width:84px;height:84px;border-radius:50%;border:5px solid var(--text);display:grid;place-items:center}
@@ -237,6 +241,14 @@ function tick(){const now=new Date();
   requestAnimationFrame(tick);}
 addEventListener('resize',sizeCanvas);
 
+/* ========== Auto-hide controls (red dot always stays visible) ========== */
+let idleT=null;
+function showCtrls(){
+  const rs=$('recScreen');rs.classList.remove('idle');clearTimeout(idleT);
+  idleT=setTimeout(()=>{if(cur&&!paused)rs.classList.add('idle');},5000);
+}
+$('recScreen').addEventListener('click',showCtrls);
+
 /* ========== Recording (auto-saves a new part every 15 min until Stop) ========== */
 const SEG_MS=15*60*1000;               // length of each saved part
 let stream,cur=null,segIdx=0,sessStart=0,sessPaused=0,pauseStart=0,paused=false,
@@ -330,7 +342,7 @@ $('recBtn').onclick=async()=>{
   }
   $('recScreen').classList.add('show');$('recScreen').style.opacity=1;
   $('status').classList.remove('paused');$('pauseBtn').textContent='Pause';
-  sizeCanvas();lockScreenOn();
+  sizeCanvas();lockScreenOn();showCtrls();
 };
 $('pauseBtn').onclick=()=>{if(!cur)return;
   if(!paused){cur.rec.pause();paused=true;pauseStart=Date.now();$('pauseBtn').textContent='Resume';$('status').classList.add('paused');}
@@ -344,7 +356,7 @@ $('stopBtn').onclick=()=>{
   s.rec.stop();
   $('preview').srcObject=null;
   if(wakeLock){wakeLock.release().catch(()=>{});wakeLock=null;}
-  $('recScreen').classList.remove('show');
+  clearTimeout(idleT);$('recScreen').classList.remove('show','idle');
 };
 
 /* ========== Save all: one share sheet -> Save to Files -> iCloud Drive ========== */
