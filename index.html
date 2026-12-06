@@ -118,8 +118,11 @@
       </div>
     </div>
     <div class="row">
-      <label>Show camera preview<span class="sub">Off = only the clock is shown while recording</span></label>
-      <label class="switch"><input type="checkbox" id="previewToggle"><span></span></label>
+      <label>Resolution<span class="sub">1080p may be limited to 30 fps</span></label>
+      <div class="seg" id="resSeg">
+        <button data-res="720" class="on">720p</button>
+        <button data-res="1080">1080p</button>
+      </div>
     </div>
   </div>
 
@@ -148,7 +151,6 @@
     <button class="cbtn" id="pauseBtn">Pause</button>
     <button id="stopBtn" aria-label="Stop"><span></span></button>
     <button class="cbtn" id="dimBtn">Dim</button>
-    <button class="cbtn" id="pvBtn">Show<br>Preview</button>
   </div>
 </section>
 
@@ -183,22 +185,22 @@ const fmtTime=d=>pad(d.getHours())+':'+pad(d.getMinutes())+':'+pad(d.getSeconds(
 const msg=t=>{$('msg').textContent=t||'';};
 
 /* ========== Settings (remembered on the phone) ========== */
-const settings=Object.assign({mode:'audio',cam:'user',preview:false},
+const settings=Object.assign({mode:'audio',cam:'user',res:'720'},
   JSON.parse(localStorage.getItem('clockrec-settings')||'{}'));
 const saveSettings=()=>localStorage.setItem('clockrec-settings',JSON.stringify(settings));
 
 function applySettingsUI(){
   [...$('modeSeg').children].forEach(b=>b.classList.toggle('on',b.dataset.mode===settings.mode));
   [...$('camSeg').children].forEach(b=>b.classList.toggle('on',b.dataset.cam===settings.cam));
-  $('previewToggle').checked=settings.preview;
+    [...$('resSeg').children].forEach(b=>b.classList.toggle('on',b.dataset.res===settings.res));
   $('videoOpts').classList.toggle('show',settings.mode==='video');
   $('recHint').textContent=settings.mode==='video'
-    ?`Tap to record video · ${settings.cam==='user'?'Front':'Back'} camera`
+    ?`Tap to record video · ${settings.cam==='user'?'Front':'Back'} camera · ${settings.res}p`
     :'Tap to start recording';
 }
 $('modeSeg').onclick=e=>{const b=e.target.closest('button');if(!b)return;settings.mode=b.dataset.mode;saveSettings();applySettingsUI();};
+$('resSeg').onclick=e=>{const b=e.target.closest('button');if(!b)return;settings.res=b.dataset.res;saveSettings();applySettingsUI();};
 $('camSeg').onclick=e=>{const b=e.target.closest('button');if(!b)return;settings.cam=b.dataset.cam;saveSettings();applySettingsUI();};
-$('previewToggle').onchange=e=>{settings.preview=e.target.checked;saveSettings();};
 
 /* ========== Clock drawing ========== */
 const cv=$('clock'),ctx=cv.getContext('2d');
@@ -235,13 +237,6 @@ function tick(){const now=new Date();
   requestAnimationFrame(tick);}
 addEventListener('resize',sizeCanvas);
 
-/* ========== Preview show/hide ========== */
-function setPreview(on){
-  $('preview').classList.toggle('visible',on);
-  $('pvBtn').innerHTML=on?'Hide<br>Preview':'Show<br>Preview';
-}
-$('pvBtn').onclick=()=>setPreview(!$('preview').classList.contains('visible'));
-
 /* ========== Recording (auto-saves a new part every 15 min until Stop) ========== */
 const SEG_MS=15*60*1000;               // length of each saved part
 let stream,cur=null,segIdx=0,sessStart=0,sessPaused=0,pauseStart=0,paused=false,
@@ -258,7 +253,8 @@ document.addEventListener('visibilitychange',()=>{
 
 async function getStream(){
   if(settings.mode==='audio')return navigator.mediaDevices.getUserMedia({audio:true});
-  const video={width:{ideal:1280},height:{ideal:720}};
+  const h=settings.res==='1080'?1080:720;
+  const video={width:{ideal:h*16/9},height:{ideal:h},frameRate:{ideal:60,min:30}};
   try{
     return await navigator.mediaDevices.getUserMedia({audio:true,video:{...video,facingMode:{exact:settings.cam}}});
   }catch(e){
@@ -269,7 +265,8 @@ async function getStream(){
 
 /* One MediaRecorder per part, so every part is a complete, playable file */
 function startSegment(){
-  const r=new MediaRecorder(stream,mime?{mimeType:mime}:undefined);
+  const opts=mime?{mimeType:mime}:{};if(curMode==='video')opts.videoBitsPerSecond=settings.res==='1080'?16000000:10000000;
+  const r=new MediaRecorder(stream,opts);
   const seg={rec:r,chunks:[],start:Date.now(),paused:0,idx:++segIdx,final:false,dur:0,stream};
   seg.q=Promise.resolve();seg.n=0;
   seg.meta={id:seg.start,idx:seg.idx,name:`${sessName} · Part ${pad(seg.idx)}`,type:r.mimeType||mime||(curMode==='audio'?'audio/mp4':'video/mp4')};
@@ -325,12 +322,12 @@ $('recBtn').onclick=async()=>{
   if(isVideo){
     $('preview').srcObject=stream;
     $('preview').classList.toggle('mirror',settings.cam==='user');
-    setPreview(settings.preview);
-    $('camTag').textContent='· '+(settings.cam==='user'?'Front':'Back');
+    const vs=stream.getVideoTracks()[0].getSettings();const fps=Math.round(vs.frameRate||0);
+    const res=(vs.width&&vs.height)?Math.max(vs.width,vs.height)+'×'+Math.min(vs.width,vs.height):'';
+    $('camTag').textContent='· '+(settings.cam==='user'?'Front':'Back')+(res?' · '+res:'')+(fps?' · '+fps+' fps':'');
   }else{
-    setPreview(false);$('camTag').textContent='';
+    $('camTag').textContent='';
   }
-  $('pvBtn').classList.toggle('hidden',!isVideo);
   $('recScreen').classList.add('show');$('recScreen').style.opacity=1;
   $('status').classList.remove('paused');$('pauseBtn').textContent='Pause';
   sizeCanvas();lockScreenOn();
@@ -345,7 +342,7 @@ $('stopBtn').onclick=()=>{
   const s=cur;cur=null;
   s.dur=segMs(s)/1000;s.final=true;paused=false;
   s.rec.stop();
-  $('preview').srcObject=null;setPreview(false);
+  $('preview').srcObject=null;
   if(wakeLock){wakeLock.release().catch(()=>{});wakeLock=null;}
   $('recScreen').classList.remove('show');
 };
